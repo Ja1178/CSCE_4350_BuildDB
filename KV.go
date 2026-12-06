@@ -74,7 +74,7 @@ func (kv *KV) Get(key []byte) (val []byte, ok bool, err error) {
 	}
 	n := kv.find(string(key))
 	if n == nil || n.expired() {
-		return nil, false, nil 
+		return nil, false, nil
 	}
 	return n.val, true, nil
 }
