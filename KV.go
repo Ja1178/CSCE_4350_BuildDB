@@ -292,6 +292,19 @@ func (kv *KV) apply(ent Entry) {
 			}
 		}
 		n.fields = append(n.fields, pair{field: field, value: value})
+
+	case opLPush:
+		n := kv.ensure(ent.key, kindList)
+		n.items = append([]string{string(ent.val)}, n.items...)
+
+	case opRPush:
+		n := kv.ensure(ent.key, kindList)
+		n.items = append(n.items, string(ent.val))
+
+	case opLPop:
+		if n := kv.find(string(ent.key)); n != nil && len(n.items) > 0 {
+			n.items = n.items[1:]
+		}
 	}
 }
 
@@ -413,4 +426,62 @@ func (kv *KV) HGetAll(key []byte) []pair {
 		return n.fields
 	}
 	return nil
+}
+
+// LPush adds value to the front of the list at key adn returns its length
+func (kv *KV) LPush(key []byte, value string) (int, error) {
+	return kv.push(key, value, opLPush)
+}
+
+// RPush adds value to the end of the list at key and returns its length
+func (kv *KV) RPush(key []byte, value string) (int, error) {
+	return kv.push(key, value, opRPush)
+}
+
+// push logs and applies an LPUSH or RPUSH
+func (kv *KV) push(key []byte, value string, op byte) (int, error) {
+	if err := kv.write(Entry{key: copyBytes(key), val: []byte(value), op: op}); err != nil {
+		return 0, err
+	}
+	if n := kv.live(key, kindList); n != nil {
+		return len(n.items), nil
+	}
+	return 0, nil
+}
+
+// LPop removes and returns the first item of the list at key
+func (kv *KV) LPop(key []byte) (string, bool, error) {
+	n := kv.live(key, kindList)
+	if n == nil || len(n.items) == 0 {
+		return "", false, nil
+	}
+	item := n.items[0]
+	if err := kv.write(Entry{key: copyBytes(key), op: opLPop}); err != nil {
+		return "", false, err
+	}
+	return item, true, nil
+}
+
+func (kv *KV) LRange(key []byte, start, stop int) []string {
+	n := kv.live(key, kindList)
+	if n == nil {
+		return nil
+	}
+	length := len(n.items)
+	if start < 0 {
+		start += length
+	}
+	if stop < 0 {
+		stop += length
+	}
+	if start < 0 {
+		start = 0
+	}
+	if stop >= length {
+		stop = length - 1
+	}
+	if start > stop {
+		return nil
+	}
+	return n.items[start : stop+1]
 }

@@ -214,6 +214,40 @@ func handle(kv *KV, cmd string, args []string) string {
 		}
 		return strings.Join(lines, "\n")
 
+	case "LPUSH", "RPUSH":
+		if len(args) != 2 {
+			return "ERR wrong number of arguments"
+		}
+		push := kv.RPush
+		if cmd == "LPUSH" {
+			push = kv.LPush
+		}
+		length, err := push([]byte(args[0]), args[1])
+		if err != nil {
+			return "ERR " + err.Error()
+		}
+		return strconv.Itoa(length)
+
+	case "LPOP":
+		if len(args) != 1 {
+			return "ERR wrong number of arguments"
+		}
+		item, _, err := kv.LPop([]byte(args[0]))
+		if err != nil {
+			return "ERR" + err.Error()
+		}
+		return item
+
+	case "LRANGE":
+		if len(args) != 3 {
+			return "ERR wrong number of arguments"
+		}
+		start, err1 := strconv.Atoi(args[1])
+		stop, err2 := strconv.Atoi(args[2])
+		if err1 != nil || err2 != nil {
+			return "ERR start and stop must be integers"
+		}
+		return strings.Join(kv.LRange([]byte(args[0]), start, stop), "\n")
 	default:
 		return "ERR unkown command"
 	}
