@@ -13,7 +13,11 @@ func main() {
 		fmt.Println("Open:", err)
 		os.Exit(1)
 	}
-	defer kv.Close()
+	defer func() {
+		if err := kv.Close(); err != nil {
+			fmt.Fprintln(os.Stderr, "close:", err)
+		}
+	}()
 
 	// reads one command per line until exit or no more inputs
 	scanner := bufio.NewScanner(os.Stdin)
