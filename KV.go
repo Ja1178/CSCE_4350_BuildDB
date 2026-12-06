@@ -3,25 +3,57 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"io"
+	"os"
 )
 
+// linked list to see whats in each node
 type node struct {
 	key  string
 	val  []byte
 	next *node
 }
 type KV struct {
-	head *node
+	Path string   // log file name
+	file *os.File //opens log file
+	head *node    // head of linked list
 }
 
 // opens file or enmpty
 func (kv *KV) Open() error {
+	file, err := os.OpenFile(kv.Path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	kv.file = file
 	kv.head = nil //empty
+
+	for {
+		var ent Entry
+		err := ent.Decode(kv.file)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if ent.deleted {
+			kv.memDel(ent.key)
+		} else {
+			kv.memSet(ent.key, ent.val)
+		}
+	}
 	return nil
 }
 
 // close file func
-func (kv *KV) Close() error { return nil }
+func (kv *KV) Close() error {
+	if kv.file == nil {
+		return nil
+	}
+	return kv.file.Close()
+}
 
 // get scans the list linearly for key
 func (kv *KV) Get(key []byte) (val []byte, ok bool, err error) {
@@ -36,31 +68,58 @@ func (kv *KV) Get(key []byte) (val []byte, ok bool, err error) {
 
 // Set inserts or overwites key
 func (kv *KV) Set(key []byte, val []byte) (updated bool, err error) {
-	k := string(key)
-	val = append([]byte(nil), val...)
-	p := &kv.head
-	for *p != nil && (*p).key < k {
-		p = &(*p).next
+	if err := kv.appendLog(&Entry{key: key, val: val}); err != nil {
+		return false, err
 	}
-	if *p != nil && (*p).key == k {
-		updated = !bytes.Equal((*p).val, val)
-		(*p).val = val
-		return updated, nil
-	}
-	*p = &node{key: k, val: val, next: *p}
-	return true, nil
+	return kv.memSet(key, val), nil
 }
 
 // del or unlinks key from the list
 func (kv *KV) Del(key []byte) (deleted bool, err error) {
+	if _, ok, _ := kv.Get(key); !ok {
+		return false, nil // nothing to delete, wont log anything
+	}
+	if err := kv.appendLog(&Entry{key: key, deleted: true}); err != nil {
+		return false, err
+	}
+	return kv.memDel(key), nil
+}
+
+// appendLog writes one entry to file and syncs it
+func (kv *KV) appendLog(ent *Entry) error {
+	if _, err := kv.file.Write(ent.Encode()); err != nil {
+		return err
+	}
+	return kv.file.Sync()
+}
+
+// memSet inserts or overwites key in the sorted list
+func (kv *KV) memSet(key []byte, val []byte) (updated bool) {
+	k := string(key)
+	val = append([]byte(nil), val...)
+	p := &kv.head // pointer is at head
+	for *p != nil && (*p).key < k {
+		p = &(*p).next
+	}
+	if *p != nil && (*p).key < k {
+		updated = !bytes.Equal((*p).val, val)
+		(*p).val = val
+		return updated
+	}
+	*p = &node{key: k, val: val, next: *p}
+	return true
+}
+
+// memDel unlinks key frpm the list
+func (kv *KV) memDel(key []byte) (delete bool) {
 	k := string(key)
 	for p := &kv.head; *p != nil; p = &(*p).next {
 		if (*p).key == k {
 			*p = (*p).next
-			return true, nil
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
 type Entry struct {
@@ -80,5 +139,29 @@ func (ent *Entry) Encode() []byte {
 	copy(data[9:], ent.key)
 	copy(data[9+len(ent.key):], ent.val)
 	return data
+}
 
+// errBadEntry gives notice if entry is every interupted
+var errBadEntry = errors.New("bad log entry")
+
+// Decode reads one entry from reader
+func (ent *Entry) Decode(reader io.Reader) error {
+	var header [9]byte
+	if _, err := io.ReadFull(reader, header[:]); err != nil {
+		if err == io.ErrUnexpectedEOF {
+			return errBadEntry
+		}
+		return err // io.EOF when the file ends cleanly
+	}
+	klen := binary.LittleEndian.Uint32(header[0:4])
+	vlen := binary.LittleEndian.Uint32(header[4:8])
+	ent.deleted = header[8] == 1
+
+	data := make([]byte, klen+vlen)
+	if _, err := io.ReadFull(reader, data); err != nil {
+		return errBadEntry
+	}
+	ent.key = data[:klen]
+	ent.val = data[klen:]
+	return nil
 }
