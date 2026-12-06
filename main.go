@@ -163,6 +163,28 @@ func handle(kv *KV, cmd string, args []string) string {
 			return "ERR " + err.Error()
 		}
 		return "OK"
+
+	case "EXPIRE":
+		if len(args) != 2 {
+			return "ERR wrong number of arguments"
+		}
+		seconds, err := strconv.Atoi(args[1])
+		if err != nil {
+			return "ERR seconds must be an integer"
+		}
+		ok, err := kv.Expire([]byte(args[0]), seconds)
+		if err != nil {
+			return "ERR " + err.Error()
+		}
+		if ok {
+			return "1"
+		}
+		return "0"
+	case "TTL":
+		if len(args) != 1 {
+			return " ERR wrong numnber of arguments"
+		}
+		return strconv.Itoa(kv.TTL([]byte(args[0])))
 	default:
 		return "ERR unkown command"
 	}

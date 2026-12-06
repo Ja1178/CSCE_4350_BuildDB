@@ -13,7 +13,7 @@ func TestEncodingDecode(test *testing.T) {
 	if err := out.Decode(bytes.NewReader(in.Encode())); err != nil {
 		test.Fatalf("Decode: %v", err)
 	}
-	if string(out.key) != "name" || string(out.val) != "Jssa" || out.deleted {
+	if string(out.key) != "name" || string(out.val) != "Jssa" || out.op != opSet {
 		test.Fatalf("got %+v, want key=name val=Jssa", out)
 	}
 }
