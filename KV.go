@@ -13,7 +13,24 @@ const (
 	opSet    byte = 0 //set key to val
 	opDel    byte = 1 //delete key
 	opExpire byte = 2 //val holds the expiry time
+	opHSet   byte = 3 // val holds a field/value pair
+	opLPush  byte = 4 //val is the item to add at the front of the list
+	opRPush  byte = 5 // val is the item to add at the end of the list
+	opLPop   byte = 6 // remove the first item of the list
 )
+
+// kinds of value a key can hold
+const (
+	kindString byte = 0
+	kindHash   byte = 1
+	kindList   byte = 2
+)
+
+// pair is one field of a hash
+type pair struct {
+	field string
+	value string
+}
 
 // linked list to see whats in each node
 type node struct {
@@ -21,6 +38,9 @@ type node struct {
 	val      []byte
 	next     *node
 	expireAt int64
+	kind     byte     //kindString, kindHash, or kindList
+	fields   []pair   //has fields, scanned linearly (kindHash)
+	items    []string // list items in order (kindList)
 }
 type KV struct {
 	Path string   // log file name
@@ -112,6 +132,9 @@ func (kv *KV) memSet(key []byte, val []byte) (updated bool) {
 		updated = !bytes.Equal((*p).val, val)
 		(*p).val = val
 		(*p).expireAt = 0
+		(*p).kind = kindString
+		(*p).fields = nil
+		(*p).items = nil
 		return updated
 	}
 	*p = &node{key: k, val: val, next: *p}
@@ -259,6 +282,16 @@ func (kv *KV) apply(ent Entry) {
 		if n := kv.find(string(ent.key)); n != nil && len(ent.val) == 8 {
 			n.expireAt = int64(binary.LittleEndian.Uint64(ent.val))
 		}
+	case opHSet:
+		field, value := decodePair(ent.val)
+		n := kv.ensure(ent.key, kindHash)
+		for i := range n.fields {
+			if n.fields[i].field == field {
+				n.fields[i].value = value
+				return
+			}
+		}
+		n.fields = append(n.fields, pair{field: field, value: value})
 	}
 }
 
@@ -303,4 +336,81 @@ func (kv *KV) TTL(key []byte) int {
 	}
 	ms := n.expireAt - time.Now().UnixMilli()
 	return int((ms + 999) / 1000)
+}
+
+// ensure returns the node for key, creating it so it holds the given kind
+func (kv *KV) ensure(key []byte, kind byte) *node {
+	n := kv.find(string(key))
+	if n == nil || n.expired() || n.kind != kind {
+		kv.memSet(key, nil)
+		n = kv.find(string(key))
+		n.kind = kind
+	}
+	return n
+}
+
+// live returns the node for key if it exists, has not expired and holds the given kind
+func (kv *KV) live(key []byte, kind byte) *node {
+	n := kv.find(string(key))
+	if n == nil || n.expired() || n.kind != kind {
+		return nil
+	}
+	return n
+}
+
+// encoderPair packs a hash field and value into one byte slice
+// field length u32 | field | value
+func encodePair(field, value string) []byte {
+	data := make([]byte, 4+len(field)+len(value))
+	binary.LittleEndian.PutUint32(data[0:4], uint32(len(field)))
+	copy(data[4:], field)
+	copy(data[4+len(field):], value)
+	return data
+}
+
+// decodePair reverses encodePair
+func decodePair(data []byte) (field, value string) {
+	if len(data) < 4 {
+		return "", ""
+	}
+	flen := int(binary.LittleEndian.Uint32(data[0:4]))
+	if 4+flen > len(data) {
+		return "", ""
+	}
+	return string(data[4 : 4+flen]), string(data[4+flen:])
+}
+
+// HSet sets field in the hash at key, it returns 1 if the field is new
+// 0 if an existing field was updated
+func (kv *KV) HSet(key []byte, field, value string) (int, error) {
+	_, exists := kv.HGet(key, field)
+	ent := Entry{key: copyBytes(key), val: encodePair(field, value), op: opHSet}
+	if err := kv.write(ent); err != nil {
+		return 0, err
+	}
+	if exists {
+		return 0, nil
+	}
+	return 1, nil
+}
+
+// HGet returns the value of the field in the has at key
+func (kv *KV) HGet(key []byte, field string) (string, bool) {
+	n := kv.live(key, kindHash)
+	if n == nil {
+		return "", false
+	}
+	for _, p := range n.fields {
+		if p.field == field {
+			return p.value, true
+		}
+	}
+	return "", false
+}
+
+func (kv *KV) HGetAll(key []byte) []pair {
+	if n := kv.live(key, kindHash); n != nil {
+		return n.fields
+	}
+	return nil
 }

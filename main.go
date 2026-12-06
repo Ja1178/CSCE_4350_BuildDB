@@ -180,11 +180,40 @@ func handle(kv *KV, cmd string, args []string) string {
 			return "1"
 		}
 		return "0"
+
 	case "TTL":
 		if len(args) != 1 {
 			return " ERR wrong numnber of arguments"
 		}
 		return strconv.Itoa(kv.TTL([]byte(args[0])))
+
+	case "HSET":
+		if len(args) != 3 {
+			return "ERR wrong number of arguments"
+		}
+		added, err := kv.HSet([]byte(args[0]), args[1], args[2])
+		if err != nil {
+			return "ERR " + err.Error()
+		}
+		return strconv.Itoa(added)
+
+	case "HGET":
+		if len(args) != 2 {
+			return "ERR wrong number of arguments"
+		}
+		value, _ := kv.HGet([]byte(args[0]), args[1])
+		return value
+
+	case "HGETALL":
+		if len(args) != 1 {
+			return "ERR wrong number of arguments"
+		}
+		var lines []string
+		for _, p := range kv.HGetAll([]byte(args[0])) {
+			lines = append(lines, p.field, p.value)
+		}
+		return strings.Join(lines, "\n")
+
 	default:
 		return "ERR unkown command"
 	}
