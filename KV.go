@@ -101,7 +101,7 @@ func (kv *KV) memSet(key []byte, val []byte) (updated bool) {
 	for *p != nil && (*p).key < k {
 		p = &(*p).next
 	}
-	if *p != nil && (*p).key < k {
+	if *p != nil && (*p).key == k {
 		updated = !bytes.Equal((*p).val, val)
 		(*p).val = val
 		return updated
@@ -164,4 +164,13 @@ func (ent *Entry) Decode(reader io.Reader) error {
 	ent.key = data[:klen]
 	ent.val = data[klen:]
 	return nil
+}
+
+// keys returns every key in sorted list
+func (kv *KV) Keys() []string {
+	var keys []string
+	for n := kv.head; n != nil; n = n.next {
+		keys = append(keys, n.key)
+	}
+	return keys
 }
