@@ -18,6 +18,9 @@ type KV struct {
 	Path string   // log file name
 	file *os.File //opens log file
 	head *node    // head of linked list
+
+	inTransaction bool
+	pending       []Entry
 }
 
 // opens file or enmpty
@@ -57,6 +60,14 @@ func (kv *KV) Close() error {
 
 // get scans the list linearly for key
 func (kv *KV) Get(key []byte) (val []byte, ok bool, err error) {
+	for i := len(kv.pending) - 1; i >= 0; i-- {
+		if string(kv.pending[i].key) == string(key) {
+			if kv.pending[i].deleted {
+				return nil, false, nil
+			}
+			return kv.pending[i].val, true, nil
+		}
+	}
 	k := string(key)
 	for n := kv.head; n != nil; n = n.next {
 		if n.key == k {
@@ -68,6 +79,10 @@ func (kv *KV) Get(key []byte) (val []byte, ok bool, err error) {
 
 // Set inserts or overwites key
 func (kv *KV) Set(key []byte, val []byte) (updated bool, err error) {
+	if kv.inTransaction {
+		kv.pending = append(kv.pending, Entry{key: copyBytes(key), val: copyBytes(val)})
+		return true, nil
+	}
 	if err := kv.appendLog(&Entry{key: key, val: val}); err != nil {
 		return false, err
 	}
@@ -78,6 +93,10 @@ func (kv *KV) Set(key []byte, val []byte) (updated bool, err error) {
 func (kv *KV) Del(key []byte) (deleted bool, err error) {
 	if _, ok, _ := kv.Get(key); !ok {
 		return false, nil // nothing to delete, wont log anything
+	}
+	if kv.inTransaction {
+		kv.pending = append(kv.pending, Entry{key: copyBytes(key), deleted: true})
+		return true, nil
 	}
 	if err := kv.appendLog(&Entry{key: key, deleted: true}); err != nil {
 		return false, err
@@ -173,4 +192,56 @@ func (kv *KV) Keys() []string {
 		keys = append(keys, n.key)
 	}
 	return keys
+}
+
+// Begin starts a inTransaction
+func (kv *KV) Begin() error {
+	if kv.inTransaction {
+		return errors.New("inTransaction already open")
+	}
+	kv.inTransaction = true
+	kv.pending = nil
+	return nil
+}
+
+// commit writes every pending change to the log in one write and applies them to memory
+func (kv *KV) Commit() error {
+	if !kv.inTransaction {
+		return errors.New("no inTransaction open")
+	}
+	var buf []byte
+	for i := range kv.pending {
+		buf = append(buf, kv.pending[i].Encode()...)
+	}
+	if _, err := kv.file.Write(buf); err != nil {
+		return err
+	}
+	if err := kv.file.Sync(); err != nil {
+		return err
+	}
+	for _, ent := range kv.pending {
+		if ent.deleted {
+			kv.memDel(ent.key)
+		} else {
+			kv.memSet(ent.key, ent.val)
+		}
+	}
+	kv.inTransaction = false
+	kv.pending = nil
+	return nil
+}
+
+// abort throws away every pending change
+func (kv *KV) Abort() error {
+	if !kv.inTransaction {
+		return errors.New("no inTransaction open")
+	}
+	kv.inTransaction = false
+	kv.pending = nil
+	return nil
+}
+
+// copyBytes returns a private copy of byte, so later changes to the caller buffer can change it
+func copyBytes(b []byte) []byte {
+	return append([]byte(nil), b...)
 }

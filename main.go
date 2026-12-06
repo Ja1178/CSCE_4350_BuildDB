@@ -146,6 +146,23 @@ func handle(kv *KV, cmd string, args []string) string {
 		lines = append(lines, "END")
 		return strings.Join(lines, "\n")
 
+	case "BEGIN", "COMMIT", "ABORT":
+		if len(args) != 0 {
+			return "ERR wrong number of arguments"
+		}
+		var err error
+		switch cmd {
+		case "BEGIN":
+			err = kv.Begin()
+		case "COMMIT":
+			err = kv.Commit()
+		case "ABORT":
+			err = kv.Abort()
+		}
+		if err != nil {
+			return "ERR " + err.Error()
+		}
+		return "OK"
 	default:
 		return "ERR unkown command"
 	}
